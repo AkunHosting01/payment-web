@@ -38,6 +38,11 @@ SNAP_API_URL = (
     if MIDTRANS_IS_PRODUCTION
     else "https://app.sandbox.midtrans.com/snap/v1/transactions"
 )
+CORE_API_BASE_URL = (
+    "https://api.midtrans.com"
+    if MIDTRANS_IS_PRODUCTION
+    else "https://api.sandbox.midtrans.com"
+)
 SNAP_JS_URL = (
     "https://app.midtrans.com/snap/snap.js"
     if MIDTRANS_IS_PRODUCTION
@@ -99,6 +104,56 @@ def verify_midtrans_signature(order_id: str, status_code: str, gross_amount: str
     raw = f"{order_id}{status_code}{gross_amount}{MIDTRANS_SERVER_KEY}"
     expected = hashlib.sha512(raw.encode("utf-8")).hexdigest()
     return expected == signature_key
+
+
+def sync_order_status_with_midtrans(order_id: str):
+    """Cek status transaksi langsung ke API Midtrans dan update DB lokal jika sudah lunas."""
+    if not MIDTRANS_SERVER_KEY:
+        return
+    try:
+        resp = requests.get(
+            f"{CORE_API_BASE_URL}/v2/{order_id}/status",
+            headers={
+                "Accept": "application/json",
+                "Authorization": generate_midtrans_auth_header(MIDTRANS_SERVER_KEY),
+            },
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return
+        data = resp.json()
+        transaction_status = data.get("transaction_status", "")
+        fraud_status = data.get("fraud_status", "")
+        payment_type = data.get("payment_type", "")
+
+        new_status = "pending"
+        if transaction_status == "capture":
+            new_status = "paid" if fraud_status == "accept" else "pending"
+        elif transaction_status == "settlement":
+            new_status = "paid"
+        elif transaction_status in ("cancel", "deny", "expire"):
+            new_status = "failed"
+
+        if new_status != "pending":
+            conn = get_db()
+            if new_status == "paid":
+                conn.execute(
+                    """
+                    UPDATE orders
+                    SET status = 'paid', payment_type = ?, paid_at = COALESCE(paid_at, ?)
+                    WHERE order_id = ?
+                    """,
+                    (payment_type, datetime.utcnow().isoformat(), order_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE orders SET status = ?, payment_type = ? WHERE order_id = ?",
+                    (new_status, payment_type, order_id),
+                )
+            conn.commit()
+            conn.close()
+    except Exception:
+        pass
 
 
 def build_invoice_pdf(order_id: str, data: dict) -> io.BytesIO:
@@ -432,6 +487,12 @@ def order_status(order_id):
     if not row:
         return jsonify({"error": "Pesanan tidak ditemukan."}), 404
 
+    if row["status"] != "paid":
+        sync_order_status_with_midtrans(order_id)
+        conn = get_db()
+        row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        conn.close()
+
     return jsonify(
         {
             "order_id": row["order_id"],
@@ -453,6 +514,12 @@ def order_page(order_id):
     if not row:
         return "Pesanan tidak ditemukan.", 404
 
+    if row["status"] != "paid":
+        sync_order_status_with_midtrans(order_id)
+        conn = get_db()
+        row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        conn.close()
+
     return render_template(
         "order.html",
         order=row,
@@ -468,6 +535,13 @@ def download_invoice(order_id):
 
     if not row:
         return jsonify({"error": "Pesanan tidak ditemukan."}), 404
+
+    if row["status"] != "paid":
+        sync_order_status_with_midtrans(order_id)
+        conn = get_db()
+        row = conn.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        conn.close()
+
     if row["status"] != "paid":
         return jsonify({"error": "Akses ditolak. Pembayaran belum lunas."}), 403
 
