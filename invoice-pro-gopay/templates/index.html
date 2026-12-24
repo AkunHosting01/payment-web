@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KilatInvoice — Generator Invoice PDF Otomatis</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <script src="{{ snap_js_url }}" data-client-key="{{ client_key }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">Kilat<span>Invoice</span></div>
+      <div class="badge">{{ "LIVE" if is_production else "SANDBOX" }} &bull; {{ price_formatted }} / PDF</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Buat Invoice PDF Resmi dalam 30 Detik</h1>
+      <p>
+        Tanpa langganan bulanan. Isi detail tagihan Anda, bayar <strong>{{ price_formatted }}</strong>
+        via <strong>GoPay / QRIS</strong>, dan file PDF siap kirim langsung terbuka otomatis.
+      </p>
+      <a href="#form-invoice" class="btn-primary">Mulai Buat Invoice</a>
+    </section>
+
+    <section class="steps">
+      <div class="step-card">
+        <div class="step-num">1</div>
+        <h3>Isi Data Tagihan</h3>
+        <p>Masukkan nama pengirim, klien, dan daftar item/jasa yang ditagihkan.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">2</div>
+        <h3>Bayar via GoPay / QRIS</h3>
+        <p>Selesaikan pembayaran aman melalui popup resmi Midtrans Snap.</p>
+      </div>
+      <div class="step-card">
+        <div class="step-num">3</div>
+        <h3>Unduh PDF Otomatis</h3>
+        <p>Webhook memverifikasi lunas secara otomatis dan tombol download langsung aktif.</p>
+      </div>
+    </section>
+
+    <section id="form-invoice" class="card">
+      <h2>Form Generator Invoice</h2>
+      <div id="alert-box" class="alert hidden"></div>
+
+      <form id="invoice-form">
+        <div class="grid-2">
+          <div>
+            <label for="invoice_number">Nomor Invoice</label>
+            <input id="invoice_number" name="invoice_number" type="text" placeholder="INV/2026/001" />
+          </div>
+          <div>
+            <label for="invoice_date">Tanggal Invoice</label>
+            <input id="invoice_date" name="invoice_date" type="date" value="{{ today }}" required />
+          </div>
+        </div>
+
+        <hr />
+        <h3>Data Pengirim (Anda)</h3>
+        <div class="grid-3">
+          <div>
+            <label for="sender_name">Nama / Brand *</label>
+            <input id="sender_name" name="sender_name" type="text" required placeholder="Studio Kreatif Nusantara" />
+          </div>
+          <div>
+            <label for="sender_email">Email *</label>
+            <input id="sender_email" name="sender_email" type="email" required placeholder="halo@studio.id" />
+          </div>
+          <div>
+            <label for="sender_phone">No. HP / WA</label>
+            <input id="sender_phone" name="sender_phone" type="text" placeholder="0812-3456-7890" />
+          </div>
+        </div>
+
+        <hr />
+        <h3>Data Klien</h3>
+        <div class="grid-3">
+          <div>
+            <label for="client_name">Nama Klien / Perusahaan *</label>
+            <input id="client_name" name="client_name" type="text" required placeholder="PT Maju Bersama" />
+          </div>
+          <div>
+            <label for="client_email">Email Klien</label>
+            <input id="client_email" name="client_email" type="email" placeholder="finance@majubersama.co.id" />
+          </div>
+          <div>
+            <label for="client_address">Alamat / Kota</label>
+            <input id="client_address" name="client_address" type="text" placeholder="Jakarta Selatan" />
+          </div>
+        </div>
+
+        <hr />
+        <div class="items-header">
+          <h3>Daftar Item / Jasa</h3>
+          <button type="button" id="add-item-btn" class="btn-secondary">+ Tambah Item</button>
+        </div>
+
+        <div id="items-container">
+          <div class="item-row">
+            <input type="text" class="item-desc" placeholder="Deskripsi jasa/produk" required />
+            <input type="number" class="item-qty" min="1" step="1" value="1" required />
+            <input type="number" class="item-price" min="0" step="1000" value="500000" required />
+            <button type="button" class="btn-danger remove-item" title="Hapus">&times;</button>
+          </div>
+        </div>
+
+        <div class="total-preview">
+          Total Tagihan di Invoice: <strong id="invoice-total-display">Rp 500.000</strong>
+        </div>
+
+        <div style="margin-top: 14px;">
+          <label for="notes">Catatan Pembayaran (opsional)</label>
+          <textarea id="notes" name="notes" rows="2" placeholder="Mohon transfer ke BCA 1234567890 a.n. Studio Kreatif."></textarea>
+        </div>
+
+        <button type="submit" id="pay-btn" class="btn-primary btn-block">
+          Bayar {{ price_formatted }} via GoPay / QRIS &amp; Buat PDF
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="footer">
+    KilatInvoice &bull; Powered by Flask, ReportLab &amp; Midtrans Snap
+  </footer>
+
+  <script>
+    const itemsContainer = document.getElementById("items-container");
+    const addItemBtn = document.getElementById("add-item-btn");
+    const totalDisplay = document.getElementById("invoice-total-display");
+    const form = document.getElementById("invoice-form");
+    const payBtn = document.getElementById("pay-btn");
+    const alertBox = document.getElementById("alert-box");
+
+    function formatRupiah(num) {
+      return "Rp " + Math.round(num || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    }
+
+    function showAlert(msg) {
+      alertBox.textContent = msg;
+      alertBox.classList.remove("hidden");
+    }
+
+    function hideAlert() {
+      alertBox.classList.add("hidden");
+    }
+
+    function recalcTotal() {
+      let total = 0;
+      document.querySelectorAll(".item-row").forEach((row) => {
+        const qty = parseFloat(row.querySelector(".item-qty").value) || 0;
+        const price = parseFloat(row.querySelector(".item-price").value) || 0;
+        total += qty * price;
+      });
+      totalDisplay.textContent = formatRupiah(total);
+    }
+
+    addItemBtn.addEventListener("click", () => {
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <input type="text" class="item-desc" placeholder="Deskripsi jasa/produk" required />
+        <input type="number" class="item-qty" min="1" step="1" value="1" required />
+        <input type="number" class="item-price" min="0" step="1000" value="100000" required />
+        <button type="button" class="btn-danger remove-item" title="Hapus">&times;</button>
+      `;
+      itemsContainer.appendChild(row);
+      recalcTotal();
+    });
+
+    itemsContainer.addEventListener("input", recalcTotal);
+    itemsContainer.addEventListener("click", (e) => {
+      if (e.target.classList.contains("remove-item")) {
+        const rows = document.querySelectorAll(".item-row");
+        if (rows.length > 1) {
+          e.target.closest(".item-row").remove();
+          recalcTotal();
+        }
+      }
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      hideAlert();
+      payBtn.disabled = true;
+      const originalText = payBtn.textContent;
+      payBtn.textContent = "Membuat transaksi Midtrans...";
+
+      const items = [];
+      document.querySelectorAll(".item-row").forEach((row) => {
+        items.push({
+          description: row.querySelector(".item-desc").value.trim(),
+          qty: parseFloat(row.querySelector(".item-qty").value) || 1,
+          price: parseFloat(row.querySelector(".item-price").value) || 0,
+        });
+      });
+
+      const payload = {
+        invoice_number: document.getElementById("invoice_number").value.trim(),
+        invoice_date: document.getElementById("invoice_date").value,
+        sender_name: document.getElementById("sender_name").value.trim(),
+        sender_email: document.getElementById("sender_email").value.trim(),
+        sender_phone: document.getElementById("sender_phone").value.trim(),
+        client_name: document.getElementById("client_name").value.trim(),
+        client_email: document.getElementById("client_email").value.trim(),
+        client_address: document.getElementById("client_address").value.trim(),
+        notes: document.getElementById("notes").value.trim(),
+        items,
+      };
+
+      try {
+        const res = await fetch("/api/create-transaction", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showAlert(data.error || "Terjadi kesalahan saat membuat transaksi.");
+          payBtn.disabled = false;
+          payBtn.textContent = originalText;
+          return;
+        }
+
+        if (typeof window.snap !== "undefined") {
+          window.snap.pay(data.snap_token, {
+            onSuccess: function () {
+              window.location.href = "/order/" + data.order_id;
+            },
+            onPending: function () {
+              window.location.href = "/order/" + data.order_id;
+            },
+            onError: function () {
+              window.location.href = "/order/" + data.order_id;
+            },
+            onClose: function () {
+              window.location.href = "/order/" + data.order_id;
+            },
+          });
+        } else if (data.redirect_url) {
+          window.location.href = data.redirect_url;
+        }
+      } catch (err) {
+        showAlert("Gagal menghubungi server: " + err.message);
+        payBtn.disabled = false;
+        payBtn.textContent = originalText;
+      }
+    });
+
+    recalcTotal();
+  </script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Status Pesanan {{ order.order_id }} — KilatInvoice</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand" style="text-decoration:none;color:inherit;">Kilat<span>Invoice</span></a>
+      <div class="badge">{{ order.order_id }}</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card status-card">
+      <h1>Status Pesanan</h1>
+      <p class="order-id">Order ID: <strong>{{ order.order_id }}</strong></p>
+      <p>Biaya Layanan: <strong>{{ price_formatted }}</strong></p>
+
+      <div id="status-badge" class="status-pill {{ order.status }}">
+        {% if order.status == 'paid' %}
+          LUNAS &bull; SIAP DIUNDUH
+        {% elif order.status == 'failed' %}
+          PEMBAYARAN GAGAL / KEDALUWARSA
+        {% else %}
+          MENUNGGU PEMBAYARAN
+        {% endif %}
+      </div>
+
+      <div id="action-area">
+        {% if order.status == 'paid' %}
+          <a href="/api/download/{{ order.order_id }}" class="btn-primary">
+            Unduh Invoice PDF Sekarang
+          </a>
+        {% elif order.status == 'pending' %}
+          <p class="muted">
+            Halaman ini memeriksa status pembayaran secara otomatis setiap 4 detik.
+            Setelah Anda menyelesaikan pembayaran GoPay/QRIS, tombol unduh akan muncul otomatis.
+          </p>
+        {% endif %}
+      </div>
+
+      <div style="margin-top: 20px;">
+        <a href="/" class="btn-secondary">Kembali ke Halaman Utama</a>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const orderId = "{{ order.order_id }}";
+    let currentStatus = "{{ order.status }}";
+
+    async function checkStatus() {
+      if (currentStatus === "paid" || currentStatus === "failed") return;
+      try {
+        const res = await fetch(`/api/order-status/${orderId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status !== currentStatus) {
+          currentStatus = data.status;
+          const badge = document.getElementById("status-badge");
+          const actionArea = document.getElementById("action-area");
+          badge.className = "status-pill " + data.status;
+
+          if (data.status === "paid") {
+            badge.textContent = "LUNAS • SIAP DIUNDUH";
+            actionArea.innerHTML = `<a href="${data.download_url}" class="btn-primary">Unduh Invoice PDF Sekarang</a>`;
+          } else if (data.status === "failed") {
+            badge.textContent = "PEMBAYARAN GAGAL / KEDALUWARSA";
+            actionArea.innerHTML = `<p class="muted">Transaksi gagal atau kedaluwarsa. Silakan buat ulang invoice.</p>`;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (currentStatus === "pending") {
+      setInterval(checkStatus, 4000);
+    }
+  </script>
+</body>
+</html>
